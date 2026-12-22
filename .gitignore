@@ -1,0 +1,16 @@
+# Gradle & Android Studio
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+*.iws
+*.ipr
+.DS_Store
+*.log
+
+# Keystores (never commit signing keys)
+*.jks
+*.keystore
+keystore.properties

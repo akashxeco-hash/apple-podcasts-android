@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main App Theme (Light) -->
+    <style name="Theme.ApplePodcasts" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/podcasts_purple</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorSecondary">@color/podcasts_purple_bright</item>
+        <item name="android:colorBackground">@color/surface_background</item>
+        <item name="colorSurface">@color/surface_background</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+
+        <!-- Seamless edge-to-edge system bars -->
+        <item name="android:statusBarColor">@color/surface_background</item>
+        <item name="android:navigationBarColor">@color/surface_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">@color/surface_background</item>
+    </style>
+
+    <!-- Android 12+ Splash Screen Theme (Light) -->
+    <style name="Theme.ApplePodcasts.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/surface_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/podcasts_purple</item>
+        <item name="postSplashScreenTheme">@style/Theme.ApplePodcasts</item>
+    </style>
+</resources>

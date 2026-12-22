@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark Theme Surfaces -->
+    <color name="surface_background">#1C1C1E</color>
+    <color name="surface_elevated">#2C2C2E</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#AEAEB2</color>
+    <color name="divider_color">#38383A</color>
+    <color name="progress_track">#339933FF</color>
+</resources>

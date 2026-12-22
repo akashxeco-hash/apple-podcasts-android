@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Apple Podcasts</string>
+    <string name="offline_title">No Internet Connection</string>
+    <string name="offline_message">Apple Podcasts needs an internet connection to browse shows and stream episodes. Check your connection and try again.</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_close">Close</string>
+    <string name="sign_in_title">Apple Account Sign-In</string>
+    <string name="notification_channel_name">Podcast Playback</string>
+    <string name="notification_channel_description">Controls for background Apple Podcasts playback</string>
+    <string name="default_episode_title">Apple Podcasts</string>
+    <string name="default_show_name">Playing in background</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_rewind_15">Rewind 15 seconds</string>
+    <string name="action_forward_30">Forward 30 seconds</string>
+    <string name="action_stop">Stop</string>
+</resources>

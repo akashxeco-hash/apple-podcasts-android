@@ -1,0 +1,67 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Debug APK (installable on Android 8.0+)
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/ApplePodcasts-v1.0.0.apk
+          ls -lh release-assets/
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApplePodcasts-APK
+          path: release-assets/ApplePodcasts-v1.0.0.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Apple Podcasts for Android v1.0.0
+          body: |
+            ### Download & Install
+            Download **`ApplePodcasts-v1.0.0.apk`** below and open it on your Android device (Android 8.0+).
+
+            *(If prompted, allow your browser or file manager to "Install unknown apps".)*
+
+            ### What's Included
+            - Full-screen Apple Podcasts Web (`https://podcasts.apple.com/us/new`)
+            - Edge-to-edge safe layout (Android 15+ ready)
+            - Permanent United States (`us`) storefront lock
+            - Persistent Apple Account sign-in with in-app OAuth popup support
+            - Background audio playback & lock-screen controls (Rewind 15s, Play/Pause, Forward 30s)
+            - Audio Focus & headphone unplug auto-pause
+            - Light & Dark themes, adaptive icon, splash screen, pull-to-refresh, and offline fallback
+          files: release-assets/ApplePodcasts-v1.0.0.apk
+          draft: false
+          prerelease: false

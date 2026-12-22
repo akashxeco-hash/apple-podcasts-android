@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apple Podcasts Brand Purple -->
+    <color name="podcasts_purple">#872EC4</color>
+    <color name="podcasts_purple_bright">#9933FF</color>
+    <color name="podcasts_purple_dark">#6E1FB0</color>
+    <color name="podcasts_purple_tint">#1F872EC4</color>
+
+    <!-- Light Theme Surfaces -->
+    <color name="surface_background">#FFFFFF</color>
+    <color name="surface_elevated">#F2F2F7</color>
+    <color name="text_primary">#1C1C1E</color>
+    <color name="text_secondary">#636366</color>
+    <color name="divider_color">#E5E5EA</color>
+    <color name="progress_track">#22872EC4</color>
+</resources>

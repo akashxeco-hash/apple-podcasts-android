@@ -20,8 +20,7 @@
     <!-- Android 12+ Splash Screen Theme (Dark) -->
     <style name="Theme.ApplePodcasts.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/surface_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/podcasts_purple</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_img</item>
         <item name="postSplashScreenTheme">@style/Theme.ApplePodcasts</item>
     </style>
 </resources>

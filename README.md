@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/app_icon.png" width="96" height="96" alt="Apple Podcasts Icon" />
+</p>
+
 # Apple Podcasts for Android
 
 A fast, native-feeling Android app wrapping **Apple Podcasts on the Web** (`https://podcasts.apple.com/us/new`), built in Kotlin with edge-to-edge layout, permanent US storefront lock, persistent Apple Account sign-in, and native background audio with lock-screen controls.
@@ -5,7 +9,7 @@ A fast, native-feeling Android app wrapping **Apple Podcasts on the Web** (`http
 ## Download & Install
 
 1. Open the [**Releases**](../../releases/latest) page.
-2. Download the latest **`ApplePodcasts-v1.0.0.apk`** file to your Android phone.
+2. Download the latest **`ApplePodcasts-v1.0.1.apk`** file to your Android phone.
 3. Open the downloaded APK and allow **"Install unknown apps"** if prompted.
 4. Launch **Apple Podcasts** from your app drawer.
 

@@ -5,9 +5,11 @@ import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -20,6 +22,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -89,6 +92,12 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
     private var isMediaPlaying = false
     private var lastLoadedUrl: String = HOME_URL
 
+    // Fullscreen video podcast support
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var customViewContainer: FrameLayout? = null
+    private var savedOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled gracefully; audio playback works regardless */ }
@@ -147,12 +156,9 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
 
     override fun onPause() {
         // Persist all cookies, session tokens, and auth state immediately to disk.
-        // Intentionally do NOT call webView.onPause() or pauseTimers() while audio is playing
-        // so background podcast playback continues seamlessly.
+        // Do NOT call webView.onPause() or pauseTimers() so audio/video playback
+        // and pre-buffering never stall when locking the screen or switching apps.
         flushCookies()
-        if (!isMediaPlaying && !PodcastPlaybackService.isServicePlaying) {
-            binding.webView.onPause()
-        }
         super.onPause()
     }
 
@@ -163,6 +169,7 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
 
     override fun onDestroy() {
         flushCookies()
+        hideCustomView()
         dismissAuthPopup()
         if (PodcastPlaybackService.commandListener === this) {
             PodcastPlaybackService.commandListener = null
@@ -240,7 +247,7 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
 
         // Enable pull-to-refresh only when WebView is scrolled strictly to the top
         binding.swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
-            binding.webView.scrollY > 0
+            binding.webView.scrollY > 0 || customView != null
         }
 
         binding.swipeRefreshLayout.setOnRefreshListener {
@@ -285,6 +292,8 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+        // Ensure hardware-accelerated rendering for smooth video podcasts
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.isVerticalScrollBarEnabled = true
         webView.isHorizontalScrollBarEnabled = false
         webView.isFocusable = true
@@ -307,7 +316,9 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
 
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+
+            // Allow mixed-content third-party HTTP podcast audio/video enclosures
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             allowFileAccess = false
             allowContentAccess = true
 
@@ -449,6 +460,64 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
                 }
             }
 
+            /**
+             * Grant Protected Media ID (Widevine EME / DRM) permission so DRM-protected
+             * audio and video streams inside Apple Podcasts Web can decrypt and play.
+             */
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread {
+                    val granted = request.resources.filter { resource ->
+                        resource == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                    }.toTypedArray()
+                    if (granted.isNotEmpty()) {
+                        request.grant(granted)
+                    } else {
+                        request.deny()
+                    }
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+
+                savedOrientation = requestedOrientation
+                customView = view
+                customViewCallback = callback
+
+                val decor = window.decorView as FrameLayout
+                val container = FrameLayout(this@MainActivity).apply {
+                    setBackgroundColor(Color.BLACK)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                }
+                customViewContainer = container
+                decor.addView(container)
+
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+
+                binding.swipeRefreshLayout.visibility = View.GONE
+            }
+
+            override fun onHideCustomView() {
+                hideCustomView()
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -473,6 +542,21 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
         }
     }
 
+    private fun hideCustomView() {
+        val container = customViewContainer ?: return
+        val decor = window.decorView as FrameLayout
+        decor.removeView(container)
+        customViewContainer = null
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        requestedOrientation = savedOrientation
+        binding.swipeRefreshLayout.visibility = View.VISIBLE
+    }
+
     // -------------------------------------------------------------------------
     // In-App Auth Popup Dialog (Shares CookieManager & Settings)
     // -------------------------------------------------------------------------
@@ -492,7 +576,6 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.surface_background))
         }
 
-        // Minimal native top bar with title & close button
         val header = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -551,7 +634,6 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
         container.addView(header)
         container.addView(popupWebView)
 
-        // Ensure edge-to-edge safe insets inside the auth popup dialog too
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -673,12 +755,17 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
     }
 
     // -------------------------------------------------------------------------
-    // Back Navigation (Popup -> WebView History -> Exit)
+    // Back Navigation (Fullscreen Video -> Popup -> WebView History -> Exit)
     // -------------------------------------------------------------------------
 
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (customView != null) {
+                    hideCustomView()
+                    return
+                }
+
                 val popup = authPopupWebView
                 if (authPopupDialog?.isShowing == true && popup != null) {
                     if (popup.canGoBack()) {
@@ -823,18 +910,19 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
                 window.__applePodcastsBridgeInstalled = true;
 
                 var activeMedia = null;
+                var trackedElements = new Set();
                 var boundElements = new WeakSet();
                 var lastSentState = '';
 
                 function findActiveMedia() {
-                    if (activeMedia && document.contains(activeMedia)) {
+                    if (activeMedia && (!activeMedia.ended)) {
                         return activeMedia;
                     }
-                    var mediaList = Array.prototype.slice.call(
-                        document.querySelectorAll('audio, video')
+                    var list = Array.from(trackedElements).concat(
+                        Array.from(document.querySelectorAll('audio, video'))
                     );
-                    var playing = mediaList.find(function(el) { return !el.paused && !el.ended; });
-                    return playing || mediaList[0] || null;
+                    var playing = list.find(function(el) { return el && !el.paused && !el.ended; });
+                    return playing || list[0] || null;
                 }
 
                 function getMetadata() {
@@ -883,9 +971,10 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
                 function bindMediaElement(el) {
                     if (!el || boundElements.has(el)) return;
                     boundElements.add(el);
-                    ['play', 'pause', 'ended', 'loadedmetadata', 'seeked'].forEach(function(evt) {
+                    trackedElements.add(el);
+                    ['play', 'playing', 'pause', 'ended', 'loadedmetadata', 'seeked'].forEach(function(evt) {
                         el.addEventListener(evt, function() {
-                            if (evt === 'play') activeMedia = el;
+                            if (evt === 'play' || evt === 'playing') activeMedia = el;
                             lastSentState = '';
                             notifyNative(el);
                         }, true);
@@ -894,6 +983,17 @@ class MainActivity : AppCompatActivity(), PodcastPlaybackService.PlaybackCommand
                         if (!el.paused) notifyNative(el);
                     }, true);
                 }
+
+                // Non-intrusively hook HTMLMediaElement.prototype.play so detached
+                // new Audio() players created by Apple's web player are also tracked.
+                try {
+                    var origPlay = HTMLMediaElement.prototype.play;
+                    HTMLMediaElement.prototype.play = function() {
+                        activeMedia = this;
+                        bindMediaElement(this);
+                        return origPlay.apply(this, arguments);
+                    };
+                } catch (e) {}
 
                 function scanMedia() {
                     document.querySelectorAll('audio, video').forEach(bindMediaElement);

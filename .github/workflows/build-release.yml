@@ -34,28 +34,31 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/ApplePodcasts-v1.0.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/ApplePodcasts-v1.0.2.apk
           ls -lh release-assets/
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: ApplePodcasts-APK
-          path: release-assets/ApplePodcasts-v1.0.1.apk
+          path: release-assets/ApplePodcasts-v1.0.2.apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Apple Podcasts for Android v1.0.1
+          tag_name: v1.0.2
+          name: Apple Podcasts for Android v1.0.2
           body: |
-            ### What's New in v1.0.1
-            - Updated app launcher icon, adaptive icon background gradient, and Android 12+ splash screen to the new custom Apple Podcasts logo.
+            ### What's Fixed in v1.0.2
+            - **Fixed instant pause at `0:00`:** Removed the conflicting `AudioFocusRequest` in `PodcastPlaybackService` that was stealing audio focus from Chromium WebView the moment playback started.
+            - **Enabled DRM / Widevine playback (`RESOURCE_PROTECTED_MEDIA_ID`):** Added `WebChromeClient.onPermissionRequest()` so protected Apple Podcasts audio and video streams can decrypt and play properly.
+            - **Fixed Video Podcasts & Fullscreen:** Added `onShowCustomView` / `onHideCustomView` fullscreen support, hardware layer rendering, and Back-button exit from fullscreen video.
+            - **Fixed Third-Party RSS Audio/Video Streams:** Enabled `mixedContentMode = MIXED_CONTENT_ALWAYS_ALLOW` and `usesCleartextTraffic="true"` so `http://` podcast CDN enclosures aren't blocked.
+            - **Improved JS Media Bridge:** Non-intrusively hooks `HTMLMediaElement.prototype.play` so detached `new Audio()` players are tracked for lock-screen controls without interfering with playback.
+            - **Smooth Background Playback:** Stopped calling `webView.onPause()` in `onPause()` so audio/video keeps streaming and buffering cleanly.
 
             ### Download & Install
-            Download **`ApplePodcasts-v1.0.1.apk`** below and open it on your Android device (Android 8.0+).
-
-            *(If prompted, allow your browser or file manager to "Install unknown apps".)*
-          files: release-assets/ApplePodcasts-v1.0.1.apk
+            Download **`ApplePodcasts-v1.0.2.apk`** below and open it on your Android device (Android 8.0+).
+          files: release-assets/ApplePodcasts-v1.0.2.apk
           draft: false
           prerelease: false

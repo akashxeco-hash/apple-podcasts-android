@@ -12,8 +12,6 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
@@ -31,12 +29,18 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Foreground Media Service that keeps Apple Podcasts WebView audio playing
+ * Foreground Media Service that keeps Apple Podcasts WebView audio/video playing
  * reliably in the background and exposes lock-screen / notification shade
  * MediaSession controls (Play/Pause, Rewind 15s, Forward 30s).
  *
- * Also manages AudioFocus (pauses on calls/navigation prompts) and
- * ACTION_AUDIO_BECOMING_NOISY (pauses when Bluetooth or wired headphones unplug).
+ * IMPORTANT: Intentionally does NOT call AudioManager.requestAudioFocus().
+ * Chromium WebView manages its own AudioFocus natively for HTML5 <audio>/<video>.
+ * Calling requestAudioFocus() from a second listener in the same process steals
+ * focus from Chromium and immediately pauses playback at 0:00.
+ *
+ * Instead, this service listens for ACTION_AUDIO_BECOMING_NOISY (headphone unplug)
+ * and AudioManager.OnModeChangedListener (API 31+, phone calls) without stealing
+ * WebView's own audio focus.
  */
 class PodcastPlaybackService : Service() {
 
@@ -75,6 +79,10 @@ class PodcastPlaybackService : Service() {
         var isServicePlaying: Boolean = false
             private set
 
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
         fun updatePlaybackState(
             context: Context,
             isPlaying: Boolean,
@@ -84,6 +92,10 @@ class PodcastPlaybackService : Service() {
             positionMs: Long,
             durationMs: Long
         ) {
+            if (!isPlaying && !isServiceRunning) {
+                return
+            }
+
             val intent = Intent(context, PodcastPlaybackService::class.java).apply {
                 action = ACTION_UPDATE_STATE
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
@@ -93,18 +105,27 @@ class PodcastPlaybackService : Service() {
                 putExtra(EXTRA_POSITION_MS, positionMs)
                 putExtra(EXTRA_DURATION_MS, durationMs)
             }
-            if (isPlaying) {
-                ContextCompat.startForegroundService(context, intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (isPlaying) {
+                    ContextCompat.startForegroundService(context, intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
+                // Avoid crashes on background service start restrictions (Android 12+)
             }
         }
 
         fun stopService(context: Context) {
+            if (!isServiceRunning) return
             val intent = Intent(context, PodcastPlaybackService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Ignore if already stopped
+            }
         }
     }
 
@@ -112,12 +133,10 @@ class PodcastPlaybackService : Service() {
     private lateinit var audioManager: AudioManager
     private lateinit var notificationManager: NotificationManager
 
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus = false
-    private var resumeOnFocusGain = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var isForegroundStarted = false
     private var noisyReceiverRegistered = false
+    private var pausedForCall = false
 
     private var currentTitle: String = ""
     private var currentArtist: String = ""
@@ -129,44 +148,28 @@ class PodcastPlaybackService : Service() {
 
     private val artworkExecutor = Executors.newSingleThreadExecutor()
 
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                hasAudioFocus = true
-                if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    commandListener?.onCommandPlay()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                hasAudioFocus = false
-                resumeOnFocusGain = false
-                if (isPlaying) {
-                    commandListener?.onCommandPause()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                hasAudioFocus = false
-                if (isPlaying) {
-                    resumeOnFocusGain = true
-                    commandListener?.onCommandPause()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // Keep podcast intelligible; pausing briefly is cleaner for spoken-word audio
-                if (isPlaying) {
-                    resumeOnFocusGain = true
-                    commandListener?.onCommandPause()
-                }
+    private val modeChangedListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AudioManager.OnModeChangedListener { mode ->
+            val inCall = mode == AudioManager.MODE_RINGTONE ||
+                mode == AudioManager.MODE_IN_CALL ||
+                mode == AudioManager.MODE_IN_COMMUNICATION
+            if (inCall && isPlaying) {
+                pausedForCall = true
+                commandListener?.onCommandPause()
+            } else if (!inCall && pausedForCall) {
+                pausedForCall = false
+                commandListener?.onCommandPlay()
             }
         }
+    } else {
+        null
     }
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 if (isPlaying) {
-                    resumeOnFocusGain = false
+                    pausedForCall = false
                     commandListener?.onCommandPause()
                 }
             }
@@ -175,6 +178,7 @@ class PodcastPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
         currentTitle = getString(R.string.default_episode_title)
         currentArtist = getString(R.string.default_show_name)
 
@@ -185,6 +189,7 @@ class PodcastPlaybackService : Service() {
         initMediaSession()
         initWakeLock()
         registerNoisyReceiver()
+        registerModeChangedListener()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -217,7 +222,6 @@ class PodcastPlaybackService : Service() {
                 }
 
                 if (isPlaying) {
-                    requestAudioFocus()
                     acquireWakeLock()
                 } else {
                     releaseWakeLock()
@@ -229,11 +233,10 @@ class PodcastPlaybackService : Service() {
             }
 
             ACTION_PLAY_PAUSE -> {
+                pausedForCall = false
                 if (isPlaying) {
-                    resumeOnFocusGain = false
                     commandListener?.onCommandPause()
                 } else {
-                    requestAudioFocus()
                     commandListener?.onCommandPlay()
                 }
             }
@@ -245,8 +248,7 @@ class PodcastPlaybackService : Service() {
             ACTION_STOP -> {
                 isPlaying = false
                 isServicePlaying = false
-                resumeOnFocusGain = false
-                abandonAudioFocus()
+                pausedForCall = false
                 releaseWakeLock()
                 commandListener?.onCommandStop()
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -260,9 +262,10 @@ class PodcastPlaybackService : Service() {
 
     override fun onDestroy() {
         isServicePlaying = false
-        abandonAudioFocus()
+        isServiceRunning = false
         releaseWakeLock()
         unregisterNoisyReceiver()
+        unregisterModeChangedListener()
         artworkExecutor.shutdownNow()
         mediaSession.isActive = false
         mediaSession.release()
@@ -273,12 +276,12 @@ class PodcastPlaybackService : Service() {
         mediaSession = MediaSessionCompat(this, "ApplePodcastsSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
-                    requestAudioFocus()
+                    pausedForCall = false
                     commandListener?.onCommandPlay()
                 }
 
                 override fun onPause() {
-                    resumeOnFocusGain = false
+                    pausedForCall = false
                     commandListener?.onCommandPause()
                 }
 
@@ -305,8 +308,7 @@ class PodcastPlaybackService : Service() {
                 override fun onStop() {
                     isPlaying = false
                     isServicePlaying = false
-                    resumeOnFocusGain = false
-                    abandonAudioFocus()
+                    pausedForCall = false
                     releaseWakeLock()
                     commandListener?.onCommandStop()
                     ServiceCompat.stopForeground(
@@ -475,29 +477,6 @@ class PodcastPlaybackService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
-    private fun requestAudioFocus() {
-        if (hasAudioFocus) return
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-
-        val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(audioAttributes)
-            .setAcceptsDelayedFocusGain(true)
-            .setOnAudioFocusChangeListener(audioFocusChangeListener)
-            .build()
-
-        audioFocusRequest = focusRequest
-        val result = audioManager.requestAudioFocus(focusRequest)
-        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    }
-
-    private fun abandonAudioFocus() {
-        audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        hasAudioFocus = false
-    }
-
     private fun initWakeLock() {
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(
@@ -511,7 +490,6 @@ class PodcastPlaybackService : Service() {
     private fun acquireWakeLock() {
         wakeLock?.let { lock ->
             if (!lock.isHeld) {
-                // Safety timeout of 4 hours to prevent accidental permanent wake lock
                 lock.acquire(4 * 60 * 60 * 1000L)
             }
         }
@@ -541,9 +519,29 @@ class PodcastPlaybackService : Service() {
         try {
             unregisterReceiver(becomingNoisyReceiver)
         } catch (_: IllegalArgumentException) {
-            // Receiver was already unregistered
+            // Receiver already unregistered
         }
         noisyReceiverRegistered = false
+    }
+
+    private fun registerModeChangedListener() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeChangedListener is AudioManager.OnModeChangedListener) {
+            try {
+                audioManager.addOnModeChangedListener(mainExecutor, modeChangedListener)
+            } catch (_: Exception) {
+                // Ignore if unsupported by device OEM
+            }
+        }
+    }
+
+    private fun unregisterModeChangedListener() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeChangedListener is AudioManager.OnModeChangedListener) {
+            try {
+                audioManager.removeOnModeChangedListener(modeChangedListener)
+            } catch (_: Exception) {
+                // Ignore if already unregistered
+            }
+        }
     }
 
     private fun fetchArtworkAsync(artworkUrl: String) {
@@ -565,7 +563,7 @@ class PodcastPlaybackService : Service() {
                 }
                 connection.disconnect()
             } catch (_: Exception) {
-                // Ignore artwork fetch failures; notification remains functional without artwork
+                // Ignore artwork fetch failures
             }
         }
     }
